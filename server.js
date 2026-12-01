@@ -61,6 +61,8 @@ function newPlayer(id, playerToken) {
   return {
     id,
     token: playerToken,
+    seed: Math.floor(Math.random() * 1_000_000_000),
+    firstIndex: null,
     connectedAt: Date.now(),
     lastSeen: Date.now(),
     open: [],
@@ -102,6 +104,8 @@ function publicPlayer(player, includeProgress) {
     elapsed: player.elapsed,
     finishElapsed: player.finishElapsed,
     busted: player.busted,
+    seed: player.seed,
+    firstIndex: player.firstIndex,
   };
 }
 
@@ -111,8 +115,6 @@ function publicRoom(room, viewerId = null) {
     code: room.code,
     difficulty: room.difficulty,
     config: room.config,
-    seed: room.seed,
-    firstIndex: room.firstIndex,
     createdAt: room.createdAt,
     startAt: room.startAt,
     version: room.version,
@@ -139,8 +141,6 @@ function createRoom(difficulty) {
     code,
     difficulty: selected,
     config: CONFIGS[selected],
-    seed: Math.floor(Math.random() * 1_000_000_000),
-    firstIndex: null,
     startAt: null,
     createdAt: Date.now(),
     version: 1,
@@ -253,8 +253,8 @@ async function handleApi(req, res) {
       return;
     }
 
-    if (Number.isInteger(body.firstIndex) && room.firstIndex === null) {
-      room.firstIndex = body.firstIndex;
+    if (Number.isInteger(body.firstIndex) && player.firstIndex === null) {
+      player.firstIndex = body.firstIndex;
     }
 
     if (body.snapshot) {

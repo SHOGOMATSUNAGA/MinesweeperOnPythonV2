@@ -83,9 +83,11 @@ function createBoard(config, seed, safeIndex) {
   });
 }
 
-function newPlayer(id) {
+function newPlayer(id, seed = Math.floor(Math.random() * 1_000_000_000)) {
   return {
     id,
+    seed,
+    firstIndex: null,
     board: null,
     generated: false,
     open: new Set(),
@@ -101,26 +103,22 @@ function newPlayer(id) {
 
 function startMatch(roomState) {
   const config = roomState?.config || CONFIGS[els.difficulty.value];
-  const seed = roomState?.seed ?? Math.floor(Math.random() * 1_000_000_000);
+  const seedFor = (id) => roomState?.players?.[id]?.seed ?? Math.floor(Math.random() * 1_000_000_000);
   match = {
     config,
-    seed,
-    sharedBoard: null,
-    firstIndex: roomState?.firstIndex ?? null,
     startAt: roomState?.startAt ?? Date.now() + LOCAL_COUNTDOWN_MS,
     revealed: Boolean(roomState?.revealed),
     players: {
-      A: newPlayer("A"),
-      B: newPlayer("B"),
+      A: newPlayer("A", seedFor("A")),
+      B: newPlayer("B", seedFor("B")),
     },
   };
   if (!online.enabled) {
     match.players.A.connected = true;
     match.players.B.connected = true;
   }
-  if (match.firstIndex !== null) ensureGenerated(match.firstIndex);
   if (roomState) applyRoomState(roomState);
-  els.seedLabel.textContent = `Seed: ${seed}`;
+  els.seedLabel.textContent = "Boards: separate";
   renderAll();
   tick();
 }
@@ -191,28 +189,26 @@ function renderPlayer(id) {
   }
 }
 
-function ensureGenerated(firstIndex) {
-  if (!match.sharedBoard) {
-    match.firstIndex = firstIndex;
-    match.sharedBoard = createBoard(match.config, match.seed, firstIndex);
-  }
-
-  for (const player of Object.values(match.players)) {
-    player.board = match.sharedBoard;
-    player.generated = true;
-  }
+function ensureGenerated(player, firstIndex) {
+  if (player.generated || !Number.isInteger(firstIndex)) return;
+  player.firstIndex = firstIndex;
+  player.board = createBoard(match.config, player.seed, firstIndex);
+  player.generated = true;
 }
 
 async function openCell(id, index) {
   const player = match.players[id];
   if (!canControl(id) || player.finish || player.busted || player.flags.has(index)) return;
 
-  if (online.enabled && match.firstIndex === null) {
+  if (!player.generated) {
+    ensureGenerated(player, index);
+  }
+
+  if (online.enabled && player.firstIndex === index && player.open.size === 0) {
     const room = await sendSnapshot(index);
     applyRoomState(room);
   }
 
-  ensureGenerated(match.firstIndex ?? index);
   if (!player.start) player.start = performance.now();
 
   const cell = player.board[index];
@@ -271,10 +267,10 @@ function retryPlayer(id) {
   if (!canControl(id)) return;
   const previousPlayer = match.players[id];
   const carriedElapsed = elapsed(previousPlayer);
-  const oldBoard = match.sharedBoard;
-  const retriedPlayer = newPlayer(id);
-  retriedPlayer.board = oldBoard;
-  retriedPlayer.generated = Boolean(oldBoard);
+  const retriedPlayer = newPlayer(id, previousPlayer.seed);
+  retriedPlayer.firstIndex = previousPlayer.firstIndex;
+  retriedPlayer.board = previousPlayer.board;
+  retriedPlayer.generated = previousPlayer.generated;
 
   // A retry gives the player a fresh board, but never erases time already used.
   if (previousPlayer.start || carriedElapsed > 0) {
@@ -448,7 +444,15 @@ async function sendSnapshot(firstIndex) {
 function applyRemotePlayer(id, remote) {
   const player = match.players[id];
   player.connected = Boolean(remote);
-  if (!remote || online.playerId === id) return;
+  if (!remote) return;
+
+  if (remote.seed !== undefined) {
+    player.seed = remote.seed;
+    player.firstIndex = remote.firstIndex;
+    ensureGenerated(player, remote.firstIndex);
+  }
+
+  if (online.playerId === id) return;
 
   if (remote.hidden) {
     player.open.clear();
@@ -475,13 +479,10 @@ function applyRemotePlayer(id, remote) {
 function applyRoomState(room) {
   if (!room || !match) return;
   match.config = room.config;
-  match.seed = room.seed;
-  match.firstIndex = room.firstIndex;
   match.startAt = room.startAt;
   match.revealed = Boolean(room.revealed);
-  els.seedLabel.textContent = `Seed: ${room.seed}`;
+  els.seedLabel.textContent = "Boards: separate";
 
-  if (room.firstIndex !== null) ensureGenerated(room.firstIndex);
   applyRemotePlayer("A", room.players.A);
   applyRemotePlayer("B", room.players.B);
   renderAll();
