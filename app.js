@@ -20,10 +20,12 @@ const els = {
   stateB: document.querySelector("#stateB"),
   boardA: document.querySelector("#boardA"),
   boardB: document.querySelector("#boardB"),
+  bombAlert: document.querySelector("#bombAlert"),
 };
 
 let match;
 let rafId;
+let bombAlertTimeout;
 let online = {
   enabled: false,
   code: null,
@@ -215,6 +217,7 @@ function refreshCounts(board) {
 
 function applyIncomingBombs(player) {
   if (!player.generated) return;
+  let addedBombs = 0;
 
   while (player.appliedBombs < player.incomingBombs) {
     const candidates = player.board
@@ -226,9 +229,29 @@ function applyIncomingBombs(player) {
       const target = candidates[Math.floor(rng() * candidates.length)].index;
       player.board[target].mine = true;
       refreshCounts(player.board);
+      addedBombs += 1;
     }
     player.appliedBombs += 1;
   }
+
+  if (addedBombs && canControl(player.id)) showBombAlert(player.id, addedBombs);
+}
+
+function showBombAlert(playerId, count) {
+  const boardEl = playerId === "A" ? els.boardA : els.boardB;
+  const suffix = count === 1 ? "1個" : `${count}個`;
+  els.bombAlert.textContent = `警告: Player ${playerId} の盤面に地雷が ${suffix} 追加された`;
+  els.bombAlert.classList.remove("active");
+  boardEl.classList.remove("under-attack");
+  void els.bombAlert.offsetWidth;
+  els.bombAlert.classList.add("active");
+  boardEl.classList.add("under-attack");
+
+  clearTimeout(bombAlertTimeout);
+  bombAlertTimeout = setTimeout(() => {
+    els.bombAlert.classList.remove("active");
+    boardEl.classList.remove("under-attack");
+  }, 1400);
 }
 
 function awardLocalBombs(id) {
