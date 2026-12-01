@@ -71,6 +71,8 @@ function newPlayer(id, playerToken) {
     elapsed: 0,
     finishElapsed: null,
     busted: false,
+    incomingBombs: 0,
+    awardedBombs: 0,
   };
 }
 
@@ -93,6 +95,7 @@ function publicPlayer(player, includeProgress) {
       started: player.started,
       elapsed: player.elapsed,
       busted: player.busted,
+      incomingBombs: player.incomingBombs,
     };
   }
 
@@ -104,6 +107,7 @@ function publicPlayer(player, includeProgress) {
     elapsed: player.elapsed,
     finishElapsed: player.finishElapsed,
     busted: player.busted,
+    incomingBombs: player.incomingBombs,
     seed: player.seed,
     firstIndex: player.firstIndex,
   };
@@ -264,6 +268,15 @@ async function handleApi(req, res) {
       player.elapsed = Number(body.snapshot.elapsed || 0);
       player.finishElapsed = body.snapshot.finishElapsed === null ? null : Number(body.snapshot.finishElapsed);
       player.busted = Boolean(body.snapshot.busted);
+
+      const openedCount = new Set(player.open).size;
+      const earnedBombs = Math.floor(openedCount / 15);
+      if (earnedBombs > player.awardedBombs) {
+        const opponentId = body.playerId === "A" ? "B" : "A";
+        const opponent = room.players[opponentId];
+        if (opponent) opponent.incomingBombs += earnedBombs - player.awardedBombs;
+        player.awardedBombs = earnedBombs;
+      }
     }
     player.lastSeen = Date.now();
     room.version += 1;

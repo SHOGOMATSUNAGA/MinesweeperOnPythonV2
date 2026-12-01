@@ -98,6 +98,10 @@ function newPlayer(id, seed = Math.floor(Math.random() * 1_000_000_000)) {
     remoteElapsed: 0,
     busted: false,
     connected: id === "A",
+    incomingBombs: 0,
+    appliedBombs: 0,
+    awardedBombs: 0,
+    safeCells: new Set(),
   };
 }
 
@@ -193,7 +197,51 @@ function ensureGenerated(player, firstIndex) {
   if (player.generated || !Number.isInteger(firstIndex)) return;
   player.firstIndex = firstIndex;
   player.board = createBoard(match.config, player.seed, firstIndex);
+  player.safeCells = new Set([firstIndex, ...neighbors(firstIndex, match.config.rows, match.config.cols)]);
   player.generated = true;
+  applyIncomingBombs(player);
+}
+
+function refreshCounts(board) {
+  board.forEach((cell, index) => {
+    if (cell.mine) {
+      cell.count = 0;
+      return;
+    }
+    cell.count = neighbors(index, match.config.rows, match.config.cols)
+      .filter((neighbor) => board[neighbor].mine).length;
+  });
+}
+
+function applyIncomingBombs(player) {
+  if (!player.generated) return;
+
+  while (player.appliedBombs < player.incomingBombs) {
+    const candidates = player.board
+      .map((cell, index) => ({ cell, index }))
+      .filter(({ cell, index }) => !cell.mine && !player.open.has(index) && !player.safeCells.has(index));
+
+    if (candidates.length) {
+      const rng = mulberry32(player.seed + (player.appliedBombs + 1) * 7919);
+      const target = candidates[Math.floor(rng() * candidates.length)].index;
+      player.board[target].mine = true;
+      refreshCounts(player.board);
+    }
+    player.appliedBombs += 1;
+  }
+}
+
+function awardLocalBombs(id) {
+  if (online.enabled) return;
+  const attacker = match.players[id];
+  const defender = match.players[id === "A" ? "B" : "A"];
+  const earnedBombs = Math.floor(attacker.open.size / 15);
+
+  if (earnedBombs <= attacker.awardedBombs) return;
+  defender.incomingBombs += earnedBombs - attacker.awardedBombs;
+  attacker.awardedBombs = earnedBombs;
+  applyIncomingBombs(defender);
+  renderPlayer(defender.id);
 }
 
 async function openCell(id, index) {
@@ -223,6 +271,7 @@ async function openCell(id, index) {
   }
 
   floodOpen(player, index);
+  awardLocalBombs(id);
   checkWin(player);
   renderPlayer(id);
   updateStatus();
@@ -271,6 +320,10 @@ function retryPlayer(id) {
   retriedPlayer.firstIndex = previousPlayer.firstIndex;
   retriedPlayer.board = previousPlayer.board;
   retriedPlayer.generated = previousPlayer.generated;
+  retriedPlayer.incomingBombs = previousPlayer.incomingBombs;
+  retriedPlayer.appliedBombs = previousPlayer.appliedBombs;
+  retriedPlayer.awardedBombs = previousPlayer.awardedBombs;
+  retriedPlayer.safeCells = previousPlayer.safeCells;
 
   // A retry gives the player a fresh board, but never erases time already used.
   if (previousPlayer.start || carriedElapsed > 0) {
@@ -446,11 +499,15 @@ function applyRemotePlayer(id, remote) {
   player.connected = Boolean(remote);
   if (!remote) return;
 
+  player.incomingBombs = Number(remote.incomingBombs || 0);
+
   if (remote.seed !== undefined) {
     player.seed = remote.seed;
     player.firstIndex = remote.firstIndex;
     ensureGenerated(player, remote.firstIndex);
   }
+
+  applyIncomingBombs(player);
 
   if (online.playerId === id) return;
 
